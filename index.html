@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yurt Takip Pro | Kesin İzin Listesi</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .sticky-col { position: sticky; left: 0; background: white; z-index: 10; }
+    </table-style>
+</head>
+<body class="bg-slate-50">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // --- FIREBASE CONFIG ---
+        const firebaseConfig = {
+            apiKey: "YOUR_API_KEY",
+            authDomain: "YOUR_PROJECT.firebaseapp.com",
+            projectId: "YOUR_PROJECT_ID",
+            storageBucket: "YOUR_PROJECT.appspot.com",
+            messagingSenderId: "YOUR_SENDER_ID",
+            appId: "YOUR_APP_ID"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        const { useState, useEffect, useMemo } = React;
+
+        const App = () => {
+            const [ogrenciler, setOgrenciler] = useState([]);
+            const [yoklamalar, setYoklamalar] = useState({});
+            const [loading, setLoading] = useState(true);
+            const [aktifSekme, setAktifSekme] = useState('yoklama');
+            const [secilenGun, setSecilenGun] = useState('Pazartesi');
+            const [yeniOgrenci, setYeniOgrenci] = useState('');
+
+            const gunler = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+            const vakitler = ['Sabah', 'Öğle', 'İkindi', 'Akşam', 'Yatsı'];
+            const kontroller = ['Takke', 'Kıyafet', 'Konuşma'];
+            const NORMAL_CIKIS = "09:00";
+
+            useEffect(() => {
+                const unsub = db.collection("sistem").doc("anaVeri").onSnapshot(doc => {
+                    if (doc.exists) {
+                        setOgrenciler(doc.data().ogrenciler || []);
+                        setYoklamalar(doc.data().yoklamalar || {});
+                    }
+                    setLoading(false);
+                });
+                return () => unsub();
+            }, []);
+
+            const updateCloud = (o, y) => {
+                db.collection("sistem").doc("anaVeri").set({
+                    ogrenciler: o || ogrenciler,
+                    yoklamalar: y || yoklamalar
+                });
+            };
+
+            const toggleYoklama = (ogrenci, tip, deger) => {
+                const key = `${ogrenci}-${secilenGun}-${tip}`;
+                const guncel = { ...yoklamalar };
+                guncel[key] = guncel[key] === deger ? null : deger;
+                setYoklamalar(guncel);
+                updateCloud(null, guncel);
+            };
+
+            const hesaplaDurum = useMemo(() => {
+                return ogrenciler.map(o => {
+                    let p = 0;
+                    gunler.forEach(g => {
+                        vakitler.forEach(v => {
+                            const val = yoklamalar[`${o}-${g}-${v}`];
+                            if (val === true) p += 2; else if (val === false) p -= 2;
+                        });
+                        kontroller.forEach(k => {
+                            const val = yoklamalar[`${o}-${g}-${k}`];
+                            if (val === true) p += 1; else if (val === false) p -= 1;
+                        });
+                    });
+
+                    let info = { min: 0, text: "İzin İptal", color: "text-red-700", bg: "bg-red-100", label: "İptal" };
+                    if (p >= 100) info = { min: 0, text: "Normal İzin", color: "text-green-700", bg: "bg-green-100", label: "Zamanında" };
+                    else if (p >= 90) info = { min: 15, text: "+15 dk Geç", color: "text-green-600", bg: "bg-green-50", label: "+15 Dk" };
+                    else if (p >= 80) info = { min: 30, text: "+30 dk Geç", color: "text-yellow-700", bg: "bg-yellow-50", label: "+30 Dk" };
+                    else if (p >= 70) info = { min: 45, text: "+45 dk Geç", color: "text-yellow-800", bg: "bg-yellow-100", label: "+45 Dk" };
+                    else if (p >= 60) info = { min: 60, text: "1 Saat Geç", color: "text-orange-700", bg: "bg-orange-50", label: "1 Saat" };
+                    else if (p >= 50) info = { min: 90, text: "1.5 Saat Geç", color: "text-orange-800", bg: "bg-orange-100", label: "1.5 Saat" };
+                    else if (p >= 40) info = { min: 120, text: "2 Saat Geç", color: "text-red-600", bg: "bg-red-50", label: "2 Saat" };
+                    else if (p >= 30) info = { min: 180, text: "3 Saat Geç", color: "text-red-700", bg: "bg-red-100", label: "3 Saat" };
+                    else if (p >= 20) info = { min: 240, text: "4 Saat Geç", color: "text-red-900", bg: "bg-red-200", label: "4 Saat" };
+
+                    let cikis = "-";
+                    if (p >= 20) {
+                        const [h, m] = NORMAL_CIKIS.split(':').map(Number);
+                        const total = h * 60 + m + info.min;
+                        cikis = `${String(Math.floor(total/60)).padStart(2,'0')}:${String(total%60).padStart(2,'0')}`;
+                    }
+
+                    return { isim: o, puan: p, cikis, info };
+                }).sort((a,b) => b.puan - a.puan);
+            }, [ogrenciler, yoklamalar]);
+
+            if (loading) return <div className="h-screen flex items-center justify-center font-black text-indigo-600 animate-pulse">BULUT VERİLERİ YÜKLENİYOR...</div>;
+
+            return (
+                <div className="min-h-screen flex flex-col">
+                    {/* Üst Navigasyon */}
+                    <nav className="bg-white border-b sticky top-0 z-50 px-4 py-3 flex flex-col md:flex-row justify-between items-center gap-4">
+                        <div className="flex items-center gap-2">
+                            <div className="bg-indigo-600 text-white p-2 rounded-lg font-black text-xl italic">Y</div>
+                            <h1 className="font-extrabold text-slate-800 tracking-tight text-lg">YURT SİSTEMİ <span className="text-indigo-600">PRO</span></h1>
+                        </div>
+                        <div className="flex bg-slate-100 p-1 rounded-xl w-full md:w-auto overflow-x-auto">
+                            {['yoklama', 'izinler', 'ogrenciler'].map(s => (
+                                <button key={s} onClick={() => setAktifSekme(s)} className={`flex-1 md:flex-none px-6 py-2 rounded-lg text-xs font-black transition-all ${aktifSekme === s ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400'}`}>{s.toUpperCase()}</button>
+                            ))}
+                        </div>
+                    </nav>
+
+                    <main className="p-4 max-w-7xl mx-auto w-full">
+                        {aktifSekme === 'yoklama' && (
+                            <div className="space-y-4">
+                                <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
+                                    {gunler.map(g => (
+                                        <button key={g} onClick={() => setSecilenGun(g)} className={`px-5 py-2 rounded-full text-xs font-bold border-2 transition-all whitespace-nowrap ${secilenGun === g ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white text-slate-400 border-slate-100'}`}>{g}</button>
+                                    ))}
+                                </div>
+                                
+                                <div className="bg-white rounded-2xl shadow-sm border overflow-hidden">
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-sm">
+                                            <thead className="bg-slate-50 border-b text-slate-400 text-[10px] font-black uppercase tracking-widest">
+                                                <tr>
+                                                    <th className="p-4 text-left sticky-col border-r">Öğrenci</th>
+                                                    {vakitler.map(v => <th key={v} className="p-4 text-center">{v}</th>)}
+                                                    {kontroller.map(k => <th key={k} className="p-4 text-center bg-indigo-50/50 text-indigo-600">{k}</th>)}
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y">
+                                                {ogrenciler.map(o => (
+                                                    <tr key={o} className="hover:bg-slate-50/50 transition-colors">
+                                                        <td className="p-4 font-bold text-slate-700 sticky-col border-r shadow-[2px_0_5px_rgba(0,0,0,0.02)]">{o}</td>
+                                                        {vakitler.concat(kontroller).map(tip => {
+                                                            const val = yoklamalar[`${o}-${secilenGun}-${tip}`];
+                                                            return (
+                                                                <td key={tip} className={`p-2 ${kontroller.includes(tip) ? 'bg-indigo-50/10' : ''}`}>
+                                                                    <div className="flex justify-center gap-1">
+                                                                        <button onClick={() => toggleYoklama(o, tip, true)} className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all ${val === true ? 'bg-green-500 text-white shadow-lg' : 'bg-slate-100 text-slate-300 hover:bg-slate-200'}`}><Check size={14} strokeWidth={4}/></button>
+                                                                        <button onClick={() => toggleYoklama(o, tip, false)} className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all ${val === false ? 'bg-red-500 text-white shadow-lg' : 'bg-slate-100 text-slate-300 hover:bg-slate-200'}`}><X size={14} strokeWidth={4}/></button>
+                                                                    </div>
+                                                                </td>
+                                                            )
+                                                        })}
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {aktifSekme === 'izinler' && (
+                            <div className="grid gap-6 lg:grid-cols-4">
+                                <div className="lg:col-span-1 space-y-4">
+                                    <div className="bg-white p-6 rounded-3xl border shadow-sm">
+                                        <h3 className="font-black text-slate-800 mb-4 text-sm">Puan - Süre Cetveli</h3>
+                                        <div className="space-y-2">
+                                            {[
+                                                {p: "100+", d: "Zamanında", c: "bg-green-100 text-green-700"},
+                                                {p: "90-99", d: "+15 Dakika", c: "bg-green-50 text-green-600"},
+                                                {p: "80-89", d: "+30 Dakika", c: "bg-yellow-50 text-yellow-700"},
+                                                {p: "70-79", d: "+45 Dakika", c: "bg-yellow-100 text-yellow-800"},
+                                                {p: "60-69", d: "+1 Saat", c: "bg-orange-50 text-orange-700"},
+                                                {p: "50-59", d: "+1.5 Saat", c: "bg-orange-100 text-orange-800"},
+                                                {p: "40-49", d: "+2 Saat", c: "bg-red-50 text-red-600"},
+                                                {p: "0-19", d: "İzin İptal", c: "bg-red-200 text-red-900"}
+                                            ].map(item => (
+                                                <div key={item.p} className={`flex justify-between p-2 rounded-xl text-[10px] font-bold uppercase ${item.c}`}>
+                                                    <span>{item.p} PUAN</span>
+                                                    <span>{item.d}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="lg:col-span-3 bg-white rounded-3xl shadow-sm border overflow-hidden">
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full">
+                                            <thead className="bg-slate-800 text-white">
+                                                <tr className="text-[10px] font-black uppercase tracking-widest">
+                                                    <th className="p-5 text-left">Sıra</th>
+                                                    <th className="p-5 text-left">Öğrenci</th>
+                                                    <th className="p-5 text-center">Haftalık Puan</th>
+                                                    <th className="p-5 text-center text-indigo-300 italic">Kesin Çıkış Saati</th>
+                                                    <th className="p-5 text-right">Durum Raporu</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {hesaplaDurum.map((item, idx) => (
+                                                    <tr key={item.isim} className={`hover:bg-slate-50 transition-colors ${item.info.label === 'İptal' ? 'bg-red-50/50 opacity-60' : ''}`}>
+                                                        <td className="p-5 text-slate-400 font-bold">#{idx+1}</td>
+                                                        <td className="p-5 font-black text-slate-800">{item.isim}</td>
+                                                        <td className="p-5 text-center">
+                                                            <div className="inline-block px-3 py-1 bg-slate-100 rounded-full font-black text-slate-600 text-sm">{item.puan}</div>
+                                                        </td>
+                                                        <td className="p-5 text-center font-black text-2xl text-indigo-700 tracking-tighter">
+                                                            {item.cikis}
+                                                        </td>
+                                                        <td className="p-5 text-right">
+                                                            <span className={`px-4 py-2 rounded-2xl text-[10px] font-black uppercase ${item.info.bg} ${item.info.color}`}>
+                                                                {item.info.text}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {aktifSekme === 'ogrenciler' && (
+                            <div className="max-w-xl mx-auto space-y-4">
+                                <div className="bg-white p-8 rounded-3xl shadow-sm border flex gap-3">
+                                    <input value={yeniOgrenci} onChange={e => setYeniOgrenci(e.target.value)} placeholder="Yeni Öğrenci Adı Soyadı" className="flex-1 bg-slate-100 border-none rounded-2xl px-6 font-bold focus:ring-4 ring-indigo-100 outline-none transition-all" />
+                                    <button onClick={() => { if(yeniOgrenci && ogrenciler.length < 45) { const nl = [...ogrenciler, yeniOgrenci]; setOgrenciler(nl); updateCloud(nl, null); setYeniOgrenci(''); } }} className="bg-indigo-600 text-white px-6 rounded-2xl font-black shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition-all">+</button>
+                                </div>
+                                <div className="space-y-2">
+                                    {ogrenciler.map((o, i) => (
+                                        <div key={i} className="flex justify-between items-center p-5 bg-white rounded-2xl border hover:border-red-200 hover:bg-red-50/30 group transition-all">
+                                            <span className="font-bold text-slate-700">{o}</span>
+                                            <button onClick={() => { const nl = ogrenciler.filter((_, idx) => idx !== i); setOgrenciler(nl); updateCloud(nl, null); }} className="text-slate-300 group-hover:text-red-500 font-black text-[10px] tracking-widest uppercase">KAYDI SİL</button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    <footer className="mt-auto p-6 text-center text-[10px] text-slate-400 font-bold uppercase tracking-[0.3em]">
+                        Cloud Management System &copy; 2026
+                    </footer>
+                </div>
+            );
+        };
+
+        const Check = ({size, strokeWidth}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>;
+        const X = ({size, strokeWidth}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>;
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
